@@ -41,9 +41,10 @@ class Game {
     this.ended = o.ended || (() => {});
     this.isConnected = o.isConnected || (() => true);
     this.mode = o.mode;
+    this.practice = !!o.practice;
     this.deck = o.deck;
     this.teams = o.teams;
-    this.timer = TIMERS[o.timer] || TIMERS.off;
+    this.timer = this.practice ? { clue: 45, guess: 45 } : TIMERS[o.timer] || TIMERS.off;
     this.gt = 0;
     this.startTeam = o.startTeam;
     this.turnTeam = o.startTeam;
@@ -115,6 +116,7 @@ class Game {
   giveClue(pid, word, number) {
     if (this.phase !== 'CLUE') return 'wrongPhase';
     if (!this.isOperator(pid, this.turnTeam)) return 'notOperator';
+    if (this.practice && (word.trim().toUpperCase() !== 'OCEAN' || number !== 2)) return 'cluePractice';
     const err = checkClue(word, this.cards.map(c => c.word), this.deck);
     if (err) return err;
     const n = number === 'inf' ? -1 : number;
@@ -178,6 +180,11 @@ class Game {
     card.revealed = true; card.by = team;
     this.emit('reveal', { index: i, owner: card.owner, team, word: card.word });
     this.holdUntilGt = this.gt + T.REVEAL_PAUSE_MS;
+    if (this.practice) {
+      this.finish(card.owner === team ? team : 'ice', card.owner === 'zero' ? 'zero' :
+        card.owner === team ? 'practiceComplete' : 'practiceMiss');
+      return;
+    }
     if (card.owner === 'zero') { this.finish(this.mode === 'coop' ? 'ice' : this.other(team), 'zero'); return; }
     if (this.mode === 'coop') {
       if (this.remaining('volt') === 0) { this.finish('volt', 'allFound'); return; }
@@ -198,6 +205,7 @@ class Game {
 
   endTurn(reason) {
     if (this.phase === 'OVER') return;
+    if (this.practice) { this.finish('ice', 'practiceEnded'); return; }
     this.emit('turnEnd', { team: this.turnTeam, reason });
     this.pings = {}; this.breach = null;
     if (this.mode === 'coop') {

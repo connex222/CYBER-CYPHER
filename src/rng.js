@@ -10,10 +10,11 @@ function fnv1a(str) {
   return h >>> 0;
 }
 
-function mulberry32(a) {
+function mulberry32(a, onState) {
   let s = a >>> 0;
   return function next() {
     s = (s + 0x6D2B79F5) >>> 0;
+    if (onState) onState(s);
     let t = s;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
@@ -21,11 +22,13 @@ function mulberry32(a) {
   };
 }
 
-function makeRng(seedString) {
+function makeRng(seedString, state) {
   const seed = String(seedString);
-  const next = mulberry32(fnv1a(seed));
+  let currentState = state ?? fnv1a(seed);
+  const next = mulberry32(currentState, value => { currentState = value; });
   const rng = {
     seed,
+    get state() { return currentState; },
     next,
     /** Integer in [min, max] inclusive. */
     int(min, max) { return min + Math.floor(next() * (max - min + 1)); },

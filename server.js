@@ -7,10 +7,13 @@ const { WebSocketServer } = require('ws');
 const { parse, makeLimiter } = require('./src/validate');
 const { rooms, createRoom } = require('./src/room');
 const { LIMITS } = require('./src/config');
+const { openCheckpoints } = require('./src/checkpoints');
 const { isAllowedOrigin } = require('./src/ws-origin');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC = path.join(__dirname, 'public');
+const checkpoints = openCheckpoints(process.env.CC_CHECKPOINT_DIR, PUBLIC);
+checkpoints.restore();
 let shuttingDown = false;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json',
   '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.webm': 'video/webm' };
@@ -91,6 +94,7 @@ const gameTimer = setInterval(() => {
     if (room.expired(now)) { for (const s of room.sockets()) { try { s.close(4002, 'room closed'); } catch (e) { /* ignore */ } } rooms.delete(code); }
   }
 }, 50);
+const checkpointTimer = setInterval(() => checkpoints.save(), 1000);
 const heartbeatTimer = setInterval(() => {
   const now = Date.now();
   for (const ws of wss.clients) {
@@ -108,6 +112,8 @@ function shutdown(signal) {
   shuttingDown = true;
   console.log('CYBER CYPHER: draining multiplayer connections for ' + signal);
   clearInterval(gameTimer);clearInterval(heartbeatTimer);
+  clearInterval(checkpointTimer);
+  checkpoints.save();
   const deadline = setTimeout(() => {
     console.error('CYBER CYPHER: shutdown exceeded 9.5 seconds');
     process.exit(1);

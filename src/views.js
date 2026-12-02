@@ -4,7 +4,7 @@
 
 function publicGame(g, settings) {
   const v = {};
-  v.phase = g.phase; v.mode = g.mode; v.deck = g.deck; v.gt = g.gt; v.deadlineGt = g.deadlineGt;
+  v.practice = !!g.practice; v.phase = g.phase; v.mode = g.mode; v.deck = g.deck; v.gt = g.gt; v.deadlineGt = g.deadlineGt;
   v.turnTeam = g.turnTeam; v.startTeam = g.startTeam;
   v.clue = g.clue ? Object.assign({}, g.clue) : null;
   v.guessesLeft = g.guessesLeft;

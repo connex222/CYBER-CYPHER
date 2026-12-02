@@ -34,6 +34,7 @@ var CC = (function () {
     ws.onopen = function () { self.retry = 0; self.onStatus('open'); self.sync(); self.sync(); var q = self.queue; self.queue = []; q.forEach(function (m) { ws.send(m); }); };
     ws.onmessage = function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === 'serverRestarting') { self.onStatus('restarting'); return; }
       if (m.t === 'pong') {
         var now = Date.now(), off = m.d.s + (now - m.d.c) / 2 - now;
         self.offsets.push(off); if (self.offsets.length > 5) self.offsets.shift();
@@ -42,13 +43,16 @@ var CC = (function () {
       }
       self.onMessage(m.t, m.d);
     };
-    ws.onclose = function (ev) { self.onStatus('closed', ev.code); if (ev.code === 4001 || ev.code === 4002) return; self.later(); };
+    ws.onclose = function (ev) {
+      self.onStatus(ev.code === 1012 ? 'restarting' : 'closed', ev.code);
+      if (ev.code !== 4000 && ev.code !== 4001) self.later();
+    };
     ws.onerror = function () {};
   };
   Net.prototype.later = function () { var self = this; setTimeout(function () { self.connect(); }, Math.min(8000, 500 * Math.pow(1.6, this.retry++))); };
   Net.prototype.send = function (t, d) {
     var msg = JSON.stringify({ t: t, d: d || {} });
-    if (this.ws && this.ws.readyState === 1) this.ws.send(msg); else { this.queue.push(msg); if (this.queue.length > 20) this.queue.shift(); }
+    if (this.ws && this.ws.readyState === 1) this.ws.send(msg); else if (t === 'tvCreate') this.queue = [msg];
   };
   Net.prototype.sync = function () { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ t: 'clock', d: { c: Date.now() } })); };
   Net.prototype.serverNow = function () { return Date.now() + this.offset; };
