@@ -48,10 +48,6 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 .btn[disabled]{opacity:.4;pointer-events:none}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--surface-2);font-size:14px}
 /* join */
-.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
-.key{min-height:56px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);font-size:24px;font-weight:700}
-.codebox{display:flex;justify-content:center;gap:10px}
-.codebox span{width:62px;height:72px;border-radius:12px;border:2px solid var(--accent);display:grid;place-items:center;font-size:38px;font-weight:700;font-family:Orbitron,sans-serif}
 .input{width:100%;min-height:58px;border-radius:14px;border:2px solid var(--accent);background:var(--surface);color:var(--ink);font:inherit;font-size:22px;padding:0 14px;-webkit-user-select:text;user-select:text;text-transform:uppercase}
 .avgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .avbtn{border:2px solid var(--line);border-radius:14px;padding:4px;background:linear-gradient(145deg,var(--surface-2),var(--surface));aspect-ratio:1;min-width:0;transition:transform .12s ease,border-color .12s ease;overflow:hidden}
@@ -132,6 +128,16 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
   .node.key{background-image:none}
   .node.rv .w,.node.key .w{text-shadow:none}
 }
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.turn-controls{position:sticky;top:62px;z-index:2;background:var(--surface);padding:8px;border:1px solid var(--line);border-radius:10px}
+.turn-controls .risk-hint{margin:6px 0}
+.turn-actions{display:flex;gap:6px;margin-top:6px}
+.turn-actions .btn{flex:1;min-height:44px;padding:5px 8px;font-size:14px}
+.node{scroll-margin-top:270px}
+.clue-composer{position:sticky;top:62px;z-index:2}
+.clue-composer details{font-size:14px}
+.board.list .node{padding-right:23px;overflow-wrap:anywhere}
+@media (max-height: 440px){.clue-composer{position:static}}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 </style>
 <link rel="stylesheet" href="/visual2.css?v=2">
@@ -139,7 +145,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 </head>
 <body>
 <div id="app"></div>
-<div id="sheet"></div><div id="brief"></div><div id="pausev"></div><div id="toast" role="status" aria-live="polite"></div>
+<div id="gameAnnouncement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div><div id="sheet"></div><div id="brief"></div><div id="pausev"></div><div id="toast" role="status" aria-live="polite"></div>
 <script>
 /*@@SHARED_START@@*/
 /* ===== CYBER CYPHER — shared client code (injected into tv.html and play.html by tools/build.js) ===== */
@@ -178,22 +184,25 @@ var CC = (function () {
     ws.onopen = function () { self.retry = 0; self.onStatus('open'); self.sync(); self.sync(); var q = self.queue; self.queue = []; q.forEach(function (m) { ws.send(m); }); };
     ws.onmessage = function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === 'serverRestarting') { self.onStatus('restarting'); return; }
       if (m.t === 'pong') {
         var now = Date.now(), off = m.d.s + (now - m.d.c) / 2 - now;
         self.offsets.push(off); if (self.offsets.length > 5) self.offsets.shift();
         var s = self.offsets.slice().sort(function (a, b) { return a - b; }); self.offset = s[Math.floor(s.length / 2)];
         return;
       }
-      if (m.t === 'serverRestarting') { self.onStatus('restarting'); return; }
       self.onMessage(m.t, m.d);
     };
-    ws.onclose = function (ev) { self.onStatus('closed', ev.code); if (ev.code === 4001 || ev.code === 4002) return; self.later(); };
+    ws.onclose = function (ev) {
+      self.onStatus(ev.code === 1012 ? 'restarting' : 'closed', ev.code);
+      if (ev.code !== 4000 && ev.code !== 4001) self.later();
+    };
     ws.onerror = function () {};
   };
   Net.prototype.later = function () { var self = this; setTimeout(function () { self.connect(); }, Math.min(8000, 500 * Math.pow(1.6, this.retry++))); };
   Net.prototype.send = function (t, d) {
     var msg = JSON.stringify({ t: t, d: d || {} });
-    if (this.ws && this.ws.readyState === 1) this.ws.send(msg); else { this.queue.push(msg); if (this.queue.length > 20) this.queue.shift(); }
+    if (this.ws && this.ws.readyState === 1) this.ws.send(msg); else if (t === 'tvCreate') this.queue = [msg];
   };
   Net.prototype.sync = function () { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ t: 'clock', d: { c: Date.now() } })); };
   Net.prototype.serverNow = function () { return Date.now() + this.offset; };
@@ -323,6 +332,7 @@ var CC = (function () {
   var esc = CC.esc, TEAM = CC.TEAM, app = document.getElementById('app');
 
   var settings = { theme: 'auto', text: 1, sound: false, haptics: true, view: 'grid' };
+  if (matchMedia('(max-width: 360px)').matches) settings.view = 'list';
   try { Object.assign(settings, JSON.parse(localStorage.getItem('cybercypher.phone') || '{}')); } catch (e) { /* ignore */ }
   function saveSettings() { try { localStorage.setItem('cybercypher.phone', JSON.stringify(settings)); } catch (e) { /* ignore */ } apply(); }
   function apply() {
@@ -331,7 +341,7 @@ var CC = (function () {
   }
   apply();
 
-  var S = { session: null, room: null, game: null, secret: null, meters: null, join: { step: 'code', code: '', name: '', avatar: 0 },
+  var S = { session: null, room: null, game: null, secret: null, meters: null, join: { step: 'code', code: '', name: '', avatar: Math.floor(Math.random() * 24) },
     clue: { word: '', number: null, err: '' }, lastKey: '', lastBase: '', seenBrief: {}, status: 'connecting' };
   try { S.session = JSON.parse(sessionStorage.getItem('cybercypher.session') || 'null'); } catch (e) { /* ignore */ }
   try { var prof = JSON.parse(localStorage.getItem('cybercypher.profile') || 'null'); if (prof) { S.join.name = prof.name || ''; S.join.avatar = prof.avatar || 0; } } catch (e) { /* ignore */ }
@@ -345,24 +355,31 @@ var CC = (function () {
   function tap() { buzz(15); beep(1500, 40, 'square', .03); }
   var toastT = null;
   function toast(m) { var t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove('on'); }, 3000); }
-  var ERR = { noRoom: 'No game with that code. Check the TV.', badRejoin: 'Your seat has gone. Join again.', clueFormat: 'One word only (letters, or one hyphen).',
+  var ERR = { noRoom: 'No game with that code. Check the TV.', badRejoin: 'Your seat has gone. Join again.', cluePractice: 'For this practice turn, send OCEAN 2.', clueFormat: 'One word only (letters, or one hyphen).',
     clueOnBoard: 'That word is on the board.', clueFormOfBoard: 'Too close to a word on the board.', clueContainsBoard: 'That contains a word on the board.',
     clueBlocked: 'Keep it family-friendly.', notOperator: 'Only your Operator can send clues.', notYourTurn: 'Not your crew\u2019s turn.', wait: 'Hold on\u2026',
     alreadyRevealed: 'Already revealed.', paused: 'The game is paused.', cannotStart: 'Can\u2019t start yet.', botsOff: 'Bots are off on this server.' };
 
   // ---------- network ----------
-  var net = new CC.Net(onMsg, function (st) { S.status = st; if (st === 'restarting') toast('Server restarting — reconnecting to your saved seat…'); if (st === 'open' && S.session) net.send('rejoin', { room: S.session.room, playerId: S.session.playerId, token: S.session.token }); render(); });
+  var net = new CC.Net(onMsg, function (st, code) { if (code === 4002) clearRoom(); S.status = st; if (st !== 'open') S.joining = false; if (st === 'restarting') toast('Server restarting — reconnecting to your saved seat…'); if (st === 'open' && S.session) net.send('rejoin', { room: S.session.room, playerId: S.session.playerId, token: S.session.token }); render(); });
+  function clearRoom() {
+    S.session = null; S.room = null; S.game = null; S.secret = null; S.meters = null;
+    S.join.code = ''; S.join.step = 'code'; S.lostRoom = true; S.joining = false;
+    $('#sheet').classList.remove('on'); $('#brief').classList.remove('on');
+    try { sessionStorage.removeItem('cybercypher.session'); } catch (error) { /* storage may be blocked */ }
+  }
   function send(t, d) { net.send(t, d); }
   function onMsg(t, d) {
     switch (t) {
-      case 'joined': if (!S.session || S.session.playerId !== d.playerId) S.secret = null; S.session = { room: d.room, playerId: d.playerId, token: d.token, spectator: d.spectator }; try { sessionStorage.setItem('cybercypher.session', JSON.stringify(S.session)); } catch (e) { /* ignore */ } break;
+      case 'joined': S.joining = false; S.lostRoom = false; if (!S.session || S.session.playerId !== d.playerId) S.secret = null; S.session = { room: d.room, playerId: d.playerId, token: d.token, spectator: d.spectator }; try { sessionStorage.setItem('cybercypher.session', JSON.stringify(S.session)); } catch (e) { /* ignore */ } break;
       case 'room': S.room = d; break;
       case 'game': onGame(d); break;
       case 'secret': S.secret = d; break;
       case 'meters': S.meters = d; return;
       case 'event': onEvent(d); return;
       case 'error':
-        if (d.code === 'badRejoin' || d.code === 'noRoom') { S.session = null; try { sessionStorage.removeItem('cybercypher.session'); } catch (e) { /* ignore */ } S.join.step = 'code'; }
+        S.joining = false;
+        if (d.code === 'badRejoin' || d.code === 'noRoom') { clearRoom(); }
         if (/^clue/.test(d.code)) { S.clue.err = ERR[d.code] || d.message; buzz([40, 30, 40]); }
         else if (d.code !== 'wait') toast(ERR[d.code] && d.code !== 'cannotStart' ? ERR[d.code] : (d.message || 'That did not work.'));
         break;
@@ -381,12 +398,15 @@ var CC = (function () {
     switch (e.kind) {
       case 'turn': if (S.secret && S.secret.team === e.team) { buzz([60, 40, 60]); beep(880, 120, 'triangle'); } break;
       case 'clue': if (S.secret && S.secret.team === e.team && !S.secret.operator) { buzz(80); beep(660, 150, 'triangle'); } break;
-      case 'reveal': buzz(e.owner === 'zero' ? [200, 80, 200] : 30); break;
-      case 'breachStart': buzz(10); break;
+      case 'reveal': announce(e.word + ' revealed: ' + TEAM[e.owner].name); buzz(e.owner === 'zero' ? [200, 80, 200] : 30); break;
+      case 'breachStart': announce((e.target === 'pass' ? 'End turn' : S.game?.cards[e.target]?.word || 'Vote') + ' locking. Vote again to withdraw.'); buzz(10); break;
+      case 'breachCancel': announce('Lock cancelled.'); break;
       case 'newHost': if (e.id === me) toast('You are now the host.'); break;
       default: break;
     }
   }
+
+  function announce(message) { $('#gameAnnouncement').textContent = message; }
 
   function me() { return S.room && S.session ? S.room.players.find(function (p) { return p.id === S.session.playerId; }) : null; }
   function isHost() { return S.room && S.session && S.room.hostId === S.session.playerId; }
@@ -397,20 +417,56 @@ var CC = (function () {
     var k = viewKey();
     if (k !== S.lastKey) {
       var base = [S.session && S.session.spectator, S.room && S.room.phase, S.game && S.game.phase, S.game && S.game.turnTeam, S.join.step].join('|');
-      app.classList.toggle('settled', base === S.lastBase); S.lastBase = base; S.lastKey = k;
-      var active = document.activeElement && document.activeElement.id === 'clueIn';
-      app.innerHTML = view(); bind();
-      if (active && $('#clueIn')) { var i = $('#clueIn'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+      var sameView = base === S.lastBase;
+      app.classList.toggle('settled', sameView); S.lastBase = base; S.lastKey = k;
+      var active = document.activeElement, name = active.id === 'nameIn' || active.id === 'roomIn', clue = active.id === 'clueIn';
+      var index = active.dataset.node, action = active.dataset.act;
+      var content = view();
+      if (!sameView || !updateBoard(content)) app.innerHTML = content;
+      bind();
+      var replacement = name || clue ? document.getElementById(active.id) : index !== undefined ?
+        $('[data-node="' + index + '"]', app) : ['pass', 'boardLayout', 'avatar'].includes(action) ?
+          $('[data-act="' + action + '"]', app) : null;
+      if (replacement && replacement !== active) {
+        replacement.focus({ preventScroll: true });
+        if (name || clue) replacement.setSelectionRange(active.selectionStart, active.selectionEnd);
+      }
     }
     pause(); brief(); update();
   }
+  function updateBoard(content) {
+    var body = $('main', app), board = body && $('.board', body);
+    if (!board || board.parentNode !== body) return false;
+    var template = document.createElement('template');
+    template.innerHTML = content;
+    var nextBody = $('main', template.content), nextBoard = nextBody && $('.board', nextBody);
+    if (!nextBoard || nextBoard.parentNode !== nextBody || nextBoard.children.length !== board.children.length ||
+        nextBody.children.length !== body.children.length) return false;
+    var position = Array.from(body.children).indexOf(board);
+    if (nextBody.children[position] !== nextBoard) return false;
+    var freshHeader = $('header', template.content), currentHeader = $('header', app);
+    if (currentHeader.outerHTML !== freshHeader.outerHTML) currentHeader.replaceWith(freshHeader);
+    Array.from(body.children).forEach(function (child, i) {
+      var next = nextBody.children[i];
+      if (child !== board && child.id !== 'tbar' && child.outerHTML !== next.outerHTML) child.replaceWith(next.cloneNode(true));
+    });
+    board.className = nextBoard.className;
+    Array.from(board.children).forEach(function (node, i) {
+      var next = nextBoard.children[i];
+      if (node.outerHTML === next.outerHTML) return;
+      for (var attr of Array.from(node.attributes)) if (!next.hasAttribute(attr.name)) node.removeAttribute(attr.name);
+      for (var attr of next.attributes) if (node.getAttribute(attr.name) !== attr.value) node.setAttribute(attr.name, attr.value);
+      if (node.innerHTML !== next.innerHTML) node.innerHTML = next.innerHTML;
+    });
+    return true;
+  }
   function viewKey() {
-    if (!S.session) return 'join|' + S.join.step + '|' + S.join.code + '|' + S.join.avatar + '|' + S.status;
+    if (!S.session) return 'join|' + S.join.step + '|' + S.join.code + '|' + S.joining + '|' + S.lostRoom + '|' + S.status;
     var r = S.room, g = S.game, s = S.secret || {};
     if (!r) return 'wait';
     var k = [r.phase, isHost(), settings.theme, settings.text, settings.view, S.session.spectator];
     if (r.phase === 'LOBBY') k.push(JSON.stringify(r.players), JSON.stringify(r.settings), r.adultConfirmed, r.mode);
-    if (g) k.push(g.phase, g.turnTeam, JSON.stringify(g.clue), g.cards.map(function (c) { return c.revealed ? 1 : c.unrevealed ? 2 : 0; }).join(''), JSON.stringify(g.pings), g.breach && g.breach.target, g.guessesLeft,
+    if (g) k.push(g.phase, g.turnTeam, g.needed, JSON.stringify(g.clue), g.cards.map(function (c) { return c.revealed ? 1 : c.unrevealed ? 2 : 0; }).join(''), JSON.stringify(g.pings), g.breach && g.breach.target, g.guessesLeft,
       JSON.stringify(s), S.clue.number, S.clue.err, (g.moleVoted || []).length, JSON.stringify(r.score));
     return k.join('|');
   }
@@ -434,19 +490,12 @@ var CC = (function () {
   // ----- join -----
   function viewJoin() {
     var j = S.join, h = header(null, 'CYBER CYPHER', 'Join the grid') + '<main class="body enter">';
+    if (S.lostRoom) h += '<p class="card" role="status">This room or seat is unavailable. Ask the host for the current room code or scan the new QR code.</p>';
     if (j.step === 'code') {
-      var cells = ''; for (var i = 0; i < 4; i++) cells += '<span>' + esc(j.code[i] || '') + '</span>';
-      h += '<p class="title">ROOM CODE</p><p class="sub">The four letters on the TV.</p><div class="codebox">' + cells + '</div><div class="keys">';
-      'BCDFGHJKLMNPQRSTVWXZ'.split('').forEach(function (L) { h += '<button class="key" data-key="' + L + '">' + L + '</button>'; });
-      h += '</div><div class="grid2"><button class="btn" data-act="del">DELETE</button><button class="btn primary" data-act="codeNext"' + (j.code.length === 4 ? '' : ' disabled') + '>NEXT</button></div>';
-    } else if (j.step === 'name') {
-      h += '<p class="title">CODENAME</p><p class="sub">Room ' + esc(j.code) + ' \u00b7 up to 12 letters</p><input class="input" id="nameIn" maxlength="12" autocomplete="off" value="' + esc(j.name) + '" placeholder="e.g. NOVA">' +
-        '<div class="grid2"><button class="btn" data-act="back">BACK</button><button class="btn primary" data-act="nameNext">NEXT</button></div>';
-    } else {
-      h += '<p class="title">YOUR AGENT</p><div class="avgrid">';
-      for (var a = 0; a < 24; a++) h += '<button class="avbtn' + (a === j.avatar ? ' on' : '') + '" data-av="' + a + '" aria-label="' + CC.AVATAR_NAMES[a] + '">' + CC.avatar(a) + '</button>';
-      h += '</div><p class="center orb" style="margin:0;font-size:20px">' + CC.AVATAR_NAMES[j.avatar].toUpperCase() + '</p><button class="btn primary tall" data-act="join">JOIN THE GRID</button><button class="btn" data-act="spectate">JUST WATCH</button><button class="btn" data-act="back">BACK</button>';
-    }
+      h += '<label for="roomIn">Room code</label><input class="input" id="roomIn" maxlength="4" autocomplete="off" autocapitalize="characters" value="' + esc(j.code) + '">';
+    } else h += '<p class="sub">Room ' + esc(j.code) + ' · <button class="btn" data-act="back">Change code</button></p>';
+    h += '<label for="nameIn">Codename</label><input class="input" id="nameIn" maxlength="12" autocomplete="off" value="' + esc(j.name) + '" placeholder="e.g. NOVA">' +
+      '<button class="btn primary tall" data-act="join"' + (S.joining ? ' disabled' : '') + '>' + (S.joining ? 'JOINING…' : 'JOIN THE GRID') + '</button><button class="btn" data-act="spectate"' + (S.joining ? ' disabled' : '') + '>JUST WATCH</button>';
     return h + '</main>';
   }
 
@@ -466,6 +515,7 @@ var CC = (function () {
   function viewLobby() {
     var r = S.room, m = me(), coop = r.mode === 'coop', s = r.settings;
     var h = header(m && !coop ? m.team : 'volt', 'LOBBY', 'Room ' + r.code + ' \u00b7 ' + r.players.length + ' agents') + '<main class="body enter">';
+    h += '<button class="btn" data-act="avatar">CHANGE AVATAR</button>';
     if (!coop) {
       h += '<div class="card stack"><b>Choose your crew</b><div class="teamsel">' + ['volt', 'flare'].map(function (t) {
         var n = r.players.filter(function (p) { return p.team === t; }).length;
@@ -489,7 +539,7 @@ var CC = (function () {
         (s.deck === 'adult' ? '<div><div class="muted" style="font-size:14px">Definitions for unusual words</div>' + seg('definitions', [[true, 'Show'], [false, 'Hide']], s.definitions) + '</div>' : '') +
         '<div><div class="muted" style="font-size:14px">Operators</div>' + seg('lockOperators', [[false, 'Rotate each game'], [true, 'Keep volunteers']], s.lockOperators) + '</div>' +
         '<div class="grid2">' + (coop ? '' : '<button class="btn" data-host="shuffleTeams">SHUFFLE CREWS</button>') + '<button class="btn" data-host="fillBots">ADD BOT</button></div>' +
-        '<button class="btn primary tall" data-host="start">START GAME</button></div>';
+        '<button class="btn" data-host="practice">PRACTICE ONE TURN</button><button class="btn primary tall" data-host="start">START GAME</button></div>';
     } else h += '<div class="card center muted">Waiting for the host to start\u2026</div>';
     return h + '</main>';
   }
@@ -526,31 +576,41 @@ var CC = (function () {
   function viewGame() {
     var g = S.game, s = S.secret || {}, myTeam = s.team, mine = myTeam === g.turnTeam, op = !!s.operator;
     var role = op ? 'OPERATOR' : 'RUNNER';
-    var h = header(myTeam || 'volt', (myTeam ? TEAM[myTeam].name : 'CREW') + ' ' + role, g.mode === 'coop' ? 'Co-op vs ICE' : (mine ? 'Your turn' : TEAM[g.turnTeam].name + '\u2019s turn')) + '<main class="body enter">';
+    var h = header(myTeam || 'volt', (myTeam ? TEAM[myTeam].name : 'CREW') + ' ' + role, g.practice ? 'Practice turn' : g.mode === 'coop' ? 'Co-op vs ICE' : (mine ? 'Your turn' : TEAM[g.turnTeam].name + '\u2019s turn')) + '<main class="body enter">';
     if (s.mole) h += '<div class="banner mole">' + CC.icon('mole', 'ico') + ' You are the MOLE. Help your crew lose without being caught.</div>';
     h += '<div class="timer" id="tbar"><i style="width:100%"></i></div>';
     if (op) {
-      h += clueBox(g) + '<div class="board' + (settings.view === 'list' ? ' list' : '') + '">' + g.cards.map(function (c, i) { return nodeHtml(c, i, { key: s.key, disabled: true }); }).join('') + '</div>' + legend() + '<p class="risk-hint">PRIVATE OPERATOR KEY · Keep this screen hidden from the other crew. Zero Day ends the game.</p>';
+
       if (mine && g.phase === 'CLUE') {
-        h += '<div class="card stack"><b>Send a clue</b><input class="input" id="clueIn" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ONE WORD" value="' + esc(S.clue.word) + '">' +
-          '<div class="numpick">' + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 'inf'].map(function (n) { return '<button data-num="' + n + '" class="' + (S.clue.number === n ? 'on' : '') + '">' + (n === 'inf' ? '\u221E' : n) + '</button>'; }).join('') + '</div>' +
+        h += '<div class="card stack clue-composer">' +
+          (g.practice ? '<p>Send OCEAN 2. Two crew words link to OCEAN. Keep the key private.</p><button class="btn primary" data-act="practiceClue">SEND OCEAN 2</button>' :
+          '<label for="clueIn"><b>Send a clue</b></label><input class="input" id="clueIn" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ONE WORD" value="' + esc(S.clue.word) + '">' +
+          '<div class="numpick">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) { return '<button data-num="' + n + '" class="' + (S.clue.number === n ? 'on' : '') + '">' + n + '</button>'; }).join('') + '</div>' +
           '<div class="err" id="clueErr">' + esc(S.clue.err) + '</div><button class="btn primary tall" data-act="sendClue">TRANSMIT</button>' +
-          '<p class="muted" style="margin:0;font-size:14px">No words on the board, or parts of them. The number is how many of your words link to the clue. 0 or \u221E gives unlimited guesses.</p></div>';
+          '<p class="muted">Use one word. The number is how many crew words it links to.</p><details' + (S.clue.number === 0 || S.clue.number === 'inf' ? ' open' : '') + '><summary>Advanced clue numbers</summary><p>0 and ∞ allow unlimited guesses.</p><div class="numpick"><button data-num="0">0</button><button data-num="inf">∞</button></div></details>') + '</div>';
       } else if (mine) h += '<div class="card center"><b>Your Runners are guessing.</b><p class="sub">Stay quiet! Pulsing nodes are where they\u2019re leaning.</p></div>';
       else h += reactBar();
+      h += (mine && g.phase === 'CLUE' ? '' : clueBox(g)) + '<div class="board' + (settings.view === 'list' ? ' list' : '') + '">' + g.cards.map(function (c, i) { return nodeHtml(c, i, { key: s.key, disabled: true }); }).join('') + '</div>' + legend() + '<button class="btn" data-act="boardLayout">VIEW AS ' + (settings.view === 'list' ? 'GRID' : 'LIST') + '</button><p class="risk-hint">PRIVATE OPERATOR KEY · Keep this screen hidden from the other crew. Zero Day ends the game.</p>';
     } else {
       var mPing = S.session && g.pings ? findMyPing(g) : null;
       var mates = {}; Object.keys(g.pings || {}).forEach(function (t) { if (t !== 'pass') mates[t] = g.pings[t].length; });
       var canPing = mine && g.phase === 'GUESS';
-      h += clueBox(g);
-      if (canPing) h += '<p class="risk-hint">SCAN A WORD TO PING · Zero Day loses instantly. Noise or a rival node ends this turn.</p>';
-      if (canPing) h += '<div class="row muted" style="font-size:14px"><span id="needInfo"></span><span class="grow"></span><span id="guessInfo"></span></div>';
-      h += '<div class="board' + (settings.view === 'list' ? ' list' : '') + '">' + g.cards.map(function (c, i) { return nodeHtml(c, i, { mine: mPing, mates: canPing ? mates : null, breach: g.breach ? g.breach.target : null, disabled: !canPing }); }).join('') + '</div>';
+      h += '<div class="turn-controls">' + clueBox(g);
+      if (canPing) h += '<p class="risk-hint">Tap a word to vote' + (g.practice ? '. Match the clue to one word. Zero Day ends the turn immediately.' : '. Zero Day loses instantly. Noise or a rival node ends this turn.') + '</p>';
+      if (canPing) h += '<div class="row muted" style="font-size:14px"><span id="needInfo">' + g.needed +
+        ' vote' + (g.needed === 1 ? '' : 's') + ' to lock</span><span class="grow"></span><span id="guessInfo">' +
+        (g.guessesLeft === null ? 'Unlimited guesses' : g.guessesLeft + ' guess' + (g.guessesLeft === 1 ? '' : 'es') + ' left') + '</span></div>';
+      h += '<div class="turn-actions"><button class="btn" data-act="boardLayout">VIEW AS ' + (settings.view === 'list' ? 'GRID' : 'LIST') + '</button>';
       if (canPing) {
         var passN = (g.pings.pass || []).length;
-        h += '<button class="btn tall' + (mPing === 'pass' ? ' primary' : '') + '" data-act="pass">' + CC.icon('pass', 'ico') + 'END TURN' + (passN ? ' (' + passN + '/' + g.needed + ')' : '') + '</button>' +
-          '<p class="muted center" style="margin:0;font-size:14px">Tap a word to vote. A node locks in when ' + g.needed + ' of your crew agree. Tap again to cancel. Long-press for a definition.</p>';
-      } else if (mine && g.phase === 'CLUE') h += '<div class="card center muted">Wait for your Operator\u2019s clue\u2026</div>';
+        h += '<button class="btn' + (mPing === 'pass' ? ' primary' : '') + '" data-act="pass" aria-pressed="' + (mPing === 'pass') + '">END TURN' +
+          (passN ? ' (' + passN + '/' + g.needed + ')' : '') + '</button>';
+      }
+      h += '</div></div><div class="board' + (settings.view === 'list' ? ' list' : '') + '">' + g.cards.map(function (c, i) {
+        return nodeHtml(c, i, { mine: mPing, mates: canPing ? mates : null, breach: g.breach ? g.breach.target : null, disabled: !canPing });
+      }).join('') + '</div>';
+      if (canPing) h += '<p class="muted center" style="margin:0;font-size:14px">A majority locks the vote. Tap again to withdraw. Long-press for a definition when available.</p>';
+      else if (mine && g.phase === 'CLUE') h += '<div class="card center muted">Wait for your Operator’s clue…</div>';
       else h += reactBar();
     }
     return h + '</main>';
@@ -561,10 +621,10 @@ var CC = (function () {
   // ----- game over / mole vote -----
   function viewOver() {
     var g = S.game, s = S.secret || {}, r = S.room, coop = g.mode === 'coop', win = g.winner;
-    var title = coop ? (win === 'volt' ? 'GRID SECURED' : 'ICE WINS') : TEAM[win].name + ' WINS';
+    var title = g.practice ? 'PRACTICE COMPLETE' : coop ? (win === 'volt' ? 'GRID SECURED' : 'ICE WINS') : TEAM[win].name + ' WINS';
     var h = header(win === 'ice' ? 'ice' : win, title, coop ? 'Co-op result' : 'Score ' + r.score.volt + ' : ' + r.score.flare) + '<main class="body enter">';
     if (g.phase === 'OVER') {
-      var reasons = {zero:'ZERO DAY TRIGGERED · instant defeat',allFound:'ALL NODES SECURED · clean victory',gifted:'RIVAL BREACHED YOUR FINAL NODE',iceComplete:'ICE CONTROLLED EVERY FIREWALL NODE'};
+      var reasons = {practiceComplete:'Crew word revealed. You are ready to play.',practiceMiss:'That word belongs to ICE or is Noise. The turn ends.',practiceEnded:'The practice turn ended. You can try again.',zero:'ZERO DAY TRIGGERED · instant defeat',allFound:'ALL NODES SECURED · clean victory',gifted:'RIVAL BREACHED YOUR FINAL NODE',iceComplete:'ICE CONTROLLED EVERY FIREWALL NODE'};
       h += '<div class="card center" role="status"><b class="orb">' + esc(reasons[g.reason] || 'MATCH COMPLETE') + '</b></div>';
     }
     if (g.phase === 'MOLEVOTE' && s.moleVote) {
@@ -573,7 +633,8 @@ var CC = (function () {
     } else if (g.phase === 'MOLEVOTE') h += '<div class="card center muted">Crews are voting on their moles\u2026</div>';
     if (g.result && g.result.moles) Object.keys(g.result.moles).forEach(function (t) { var m = g.result.moles[t]; h += '<div class="banner" style="border:2px solid ' + TEAM[t].colour + '">' + TEAM[t].name + ' mole: <b>' + esc(nameOf(m.mole)) + '</b> \u2014 ' + (m.caught ? 'caught' : 'escaped') + (m.moleWins ? ' \u00b7 mole wins!' : '') + '</div>'; });
     h += '<div class="board' + (settings.view === 'list' ? ' list' : '') + '">' + g.cards.map(function (c, i) { return nodeHtml(c, i, { disabled: true }); }).join('') + '</div>' + legend();
-    if (isHost() && g.phase === 'OVER') h += '<div class="grid2"><button class="btn primary tall" data-host="next">' + (r.lastResult && r.lastResult.matchOver && !coop ? 'NEW MATCH' : 'NEXT GAME') + '</button><button class="btn tall" data-host="lobby">LOBBY</button></div>';
+    if (g.practice && isHost()) h += '<button class="btn primary tall" data-host="lobby">RETURN TO LOBBY</button>';
+    else if (isHost() && g.phase === 'OVER') h += '<div class="grid2"><button class="btn primary tall" data-host="next">' + (r.lastResult && r.lastResult.matchOver && !coop ? 'NEW MATCH' : 'NEXT GAME') + '</button><button class="btn tall" data-host="lobby">LOBBY</button></div>';
     else if (g.phase === 'OVER') h += '<div class="card center muted">The host chooses what\u2019s next.</div>';
     return h + '</main>';
   }
@@ -586,10 +647,11 @@ var CC = (function () {
   function brief() {
     var el = $('#brief'), g = S.game, s = S.secret;
     if (!S.briefPending || !g || !s || !s.team || g.phase === 'OVER') { if (!S.briefPending) el.classList.remove('on'); return; }
-    var k = S.room.gameNo + '|' + (s.operator ? 'op' : 'run') + '|' + (s.mole ? 'm' : '');
+    var k = (g.practice ? 'practice' : S.room.gameNo) + '|' + (s.operator ? 'op' : 'run') + '|' + (s.mole ? 'm' : '');
     if (S.seenBrief[k]) { S.briefPending = false; el.classList.remove('on'); return; }
     var t = s.team, op = s.operator;
-    var tips = op ? ['Your screen shows the secret key: which words belong to each crew.', 'Send ONE word and a number linking your words. Never say anything else out loud!', 'Steer clear of the ' + (g.mode === 'coop' ? 'ICE and ' : '') + 'Zero Day.']
+    var tips = g.practice ? (op ? ['Your private key shows which words belong to the crew.', 'Send OCEAN 2. Two crew words match this clue.'] :
+      ['Discuss the clue, then tap one matching word.', 'A majority locks the vote. Tap again to withdraw before it reveals.', 'Zero Day ends the turn.']) : op ? ['Your screen shows the secret key: which words belong to each crew.', 'Send ONE word and a number linking your words. Never say anything else out loud!', 'Steer clear of the ' + (g.mode === 'coop' ? 'ICE and ' : '') + 'Zero Day.']
       : ['Wait for your Operator\u2019s clue, then talk it through with your crew.', 'Tap a word to vote for it. When most of your crew agree, it locks in.', 'You get the clue number + 1 guesses. Tap END TURN to stop early.'];
     el.innerHTML = '<div class="sheetbox" style="border-top-color:' + TEAM[t].colour + '"><p class="title" style="color:' + TEAM[t].colour + '">' + (g.mode === 'coop' ? 'CREW' : TEAM[t].name) + ' \u00b7 ' + (op ? 'OPERATOR' : 'RUNNER') + '</p>' +
       tips.map(function (x, i) { return '<div class="row"><b class="orb" style="color:' + TEAM[t].colour + '">0' + (i + 1) + '</b><span>' + esc(x) + '</span></div>'; }).join('') +
@@ -612,17 +674,30 @@ var CC = (function () {
       '<button class="btn primary tall" data-close="1">CLOSE</button></div>';
     sh.classList.add('on'); sh.querySelector('[data-close]').onclick = function () { sh.classList.remove('on'); };
   }
+  document.addEventListener('fullscreenchange', function () {
+    var button = $('[data-phone-fullscreen]');
+    if (button) button.textContent = document.fullscreenElement ? 'EXIT FULLSCREEN' : 'FULLSCREEN';
+  });
   function openSettings() {
     var sh = $('#sheet');
+    var fullscreen = document.fullscreenEnabled && document.documentElement.requestFullscreen;
     sh.innerHTML = '<div class="sheetbox"><p class="title">SETTINGS</p><b>Screen</b>' + seg('p_theme', [['auto', 'Auto'], ['night', 'Night'], ['day', 'Daylight']], settings.theme) +
       '<b>Text size</b>' + seg('p_text', [[1, '100%'], [1.15, '115%'], [1.3, '130%']], settings.text) +
       '<b>Board layout</b>' + seg('p_view', [['grid', 'Grid (5\u00d75)'], ['list', 'List (bigger text)']], settings.view) + '<b>Vibration</b>' + seg('p_haptics', [[true, 'On'], [false, 'Off']], settings.haptics) + '<b>Phone sounds</b>' + seg('p_sound', [[false, 'Off'], [true, 'On']], settings.sound) +
       (isHost() && S.game && ['CLUE', 'GUESS'].indexOf(S.game.phase) >= 0 ? '<button class="btn" data-hostsheet="pause">PAUSE GAME</button>' : '') +
+      (fullscreen ? '<button class="btn" data-phone-fullscreen>' + (document.fullscreenElement ? 'EXIT FULLSCREEN' : 'FULLSCREEN') + '</button>' : '') +
       '<button class="btn primary tall" data-close="1">DONE</button>' + (S.session ? '<button class="btn danger" data-leave="1">LEAVE GAME</button>' : '') + '</div>';
     sh.classList.add('on');
     sh.querySelectorAll('[data-set]').forEach(function (b) { b.onclick = function () { var n = b.dataset.set.slice(2), v = b.dataset.val; settings[n] = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v; saveSettings(); S.lastKey = ''; render(); openSettings(); }; });
     sh.querySelector('[data-close]').onclick = function () { sh.classList.remove('on'); };
     var hp = sh.querySelector('[data-hostsheet]'); if (hp) hp.onclick = function () { send('host', { cmd: 'pause' }); sh.classList.remove('on'); };
+    var full = sh.querySelector('[data-phone-fullscreen]');
+    if (full) full.onclick = async function () {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+      } catch (error) { toast('Fullscreen is unavailable.'); }
+    };
     var lv = sh.querySelector('[data-leave]'); if (lv) lv.onclick = function () { if (!confirm('Leave this game?')) return; try { sessionStorage.removeItem('cybercypher.session'); } catch (e) { /* ignore */ } location.href = location.pathname; };
   }
   function pause() {
@@ -638,8 +713,8 @@ var CC = (function () {
   // ---------- bind ----------
   function bind() {
     app.querySelectorAll('[data-act]').forEach(function (b) { b.onclick = function () { act(b.dataset.act); }; });
-    app.querySelectorAll('[data-key]').forEach(function (b) { b.onclick = function () { if (S.join.code.length < 4) { S.join.code += b.dataset.key; tap(); render(); } }; });
-    app.querySelectorAll('[data-av]').forEach(function (b) { b.onclick = function () { S.join.avatar = +b.dataset.av; tap(); render(); }; });
+    var room = $('#roomIn');
+    if (room) room.oninput = function () { S.join.code = room.value = room.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); };
     app.querySelectorAll('[data-team]').forEach(function (b) { b.onclick = function () { send('team', { team: b.dataset.team }); tap(); }; });
     app.querySelectorAll('[data-host]').forEach(function (b) { b.onclick = function () { send('host', { cmd: b.dataset.host }); tap(); }; });
     app.querySelectorAll('[data-kick]').forEach(function (b) { b.onclick = function () { if (confirm('Remove this agent?')) send('host', { cmd: 'kick', target: b.dataset.kick }); }; });
@@ -649,26 +724,49 @@ var CC = (function () {
     app.querySelectorAll('[data-react]').forEach(function (b) { b.onclick = function () { send('react', { kind: b.dataset.react }); tap(); }; });
     app.querySelectorAll('[data-mole]').forEach(function (b) { b.onclick = function () { send('moleVote', { suspect: b.dataset.mole }); tap(); }; });
     app.querySelectorAll('[data-node]').forEach(function (b) {
-      var timer = null, long = false, i = +b.dataset.node, c = S.game && S.game.cards[i];
-      b.addEventListener('pointerdown', function () { long = false; if (c && c.def) timer = setTimeout(function () { long = true; buzz(20); toast(c.word + ': ' + c.def); }, 500); });
+      if (b.onclick) return;
+      var timer = null, long = false, i = +b.dataset.node;
+      b.addEventListener('pointerdown', function () { var c = S.game && S.game.cards[i]; long = false; if (c && c.def) timer = setTimeout(function () { long = true; buzz(20); toast(c.word + ': ' + c.def); }, 500); });
       b.addEventListener('pointerup', function () { clearTimeout(timer); });
       b.addEventListener('pointerleave', function () { clearTimeout(timer); });
+      b.addEventListener('pointercancel', function () { clearTimeout(timer); });
       b.onclick = function () { if (long || b.getAttribute('aria-disabled') === 'true') return; send('ping', { target: i }); tap(); };
     });
-    var ni = $('#nameIn'); if (ni) { ni.oninput = function () { S.join.name = ni.value.replace(/[^A-Za-z0-9 ]/g, '').slice(0, 12); if (ni.value !== S.join.name) ni.value = S.join.name; }; ni.onkeydown = function (e) { if (e.key === 'Enter') act('nameNext'); }; }
+    var ni = $('#nameIn'); if (ni) { ni.oninput = function () { S.join.name = ni.value.replace(/[^A-Za-z0-9 ]/g, '').slice(0, 12); if (ni.value !== S.join.name) ni.value = S.join.name; }; ni.onkeydown = function (e) { if (e.key === 'Enter') act('join'); }; }
     var ci = $('#clueIn'); if (ci) { ci.oninput = function () { S.clue.word = ci.value.replace(/[^A-Za-z-]/g, '').slice(0, 20); if (ci.value !== S.clue.word) ci.value = S.clue.word; S.clue.err = ''; var e = $('#clueErr'); if (e) e.textContent = ''; }; ci.onkeydown = function (e) { if (e.key === 'Enter') act('sendClue'); }; }
     update();
+  }
+  function saveProfile() {
+    try { localStorage.setItem('cybercypher.profile', JSON.stringify({ name: S.join.name, avatar: S.join.avatar })); } catch (e) { /* ignore */ }
   }
   function act(a) {
     switch (a) {
       case 'help': openHelp(); break;
       case 'settings': openSettings(); break;
-      case 'del': S.join.code = S.join.code.slice(0, -1); render(); break;
-      case 'codeNext': S.join.step = 'name'; render(); break;
-      case 'back': S.join.step = S.join.step === 'avatar' ? 'name' : 'code'; render(); break;
-      case 'nameNext': if (!S.join.name.trim()) { toast('Type a codename first.'); return; } S.join.step = 'avatar'; render(); break;
+      case 'back': S.join.step = 'code'; render(); $('#roomIn').focus(); break;
+      case 'avatar': {
+        var sheet = $('#sheet'), player = me();
+        sheet.innerHTML = '<div class="sheetbox"><p class="title">Choose your avatar</p><div class="avgrid">' +
+          CC.AVATAR_NAMES.map(function (name, i) { return '<button class="avbtn' + (player.avatar === i ? ' on' : '') + '" data-av="' + i + '" aria-label="' + esc(name) + '">' + CC.avatar(i) + '</button>'; }).join('') +
+          '</div><button class="btn" data-close>DONE</button></div>';
+        sheet.classList.add('on');
+        sheet.querySelectorAll('[data-av]').forEach(function (button) { button.onclick = function () {
+          S.join.avatar = Number(button.dataset.av);
+          send('avatar', { index: S.join.avatar }); saveProfile(); sheet.classList.remove('on');
+          $('[data-act="avatar"]').focus();
+        }; });
+        sheet.querySelector('[data-close]').onclick = function () { sheet.classList.remove('on'); $('[data-act="avatar"]').focus(); };
+        (sheet.querySelector('.on[data-av]') || sheet.querySelector('[data-av]')).focus();
+        break;
+      }
+      case 'boardLayout': settings.view = settings.view === 'list' ? 'grid' : 'list'; saveSettings(); render(); break;
+      case 'practiceClue': send('clue', { word: 'OCEAN', number: 2 }); break;
       case 'join': case 'spectate':
-        try { localStorage.setItem('cybercypher.profile', JSON.stringify({ name: S.join.name, avatar: S.join.avatar })); } catch (e) { /* ignore */ }
+        if (S.joining) return;
+        if (S.status !== 'open') return toast('Connecting. Try again in a moment.');
+        if (!/^[A-Z]{4}$/.test(S.join.code)) return toast('Enter the four-letter room code.');
+        if (!S.join.name.trim()) return toast('Type a codename first.');
+        S.joining = true; saveProfile(); render();
         send('join', { room: S.join.code, name: S.join.name.trim(), avatar: S.join.avatar, spectator: a === 'spectate' }); tap(); break;
       case 'op': { var m = me(); send('team', { operator: !(m && m.wantsOperator) }); tap(); break; }
       case 'adultOk': if (confirm('Confirm everyone playing is 18 or over?')) send('host', { cmd: 'settings', value: { adultConfirm: true } }); break;
@@ -686,12 +784,10 @@ var CC = (function () {
     var g = S.game; if (!g || !S.meters) return;
     var gt = CC.gtNow(net, S.meters), tb = $('#tbar');
     if (tb) {
-      var tm = S.room.timers[S.room.settings.timer] || {}, total = g.phase === 'CLUE' ? tm.clue : tm.guess;
+      var tm = g.practice ? { clue: 45, guess: 45 } : S.room.timers[S.room.settings.timer] || {}, total = g.phase === 'CLUE' ? tm.clue : tm.guess;
       tb.style.display = g.deadlineGt && total ? '' : 'none';
       if (g.deadlineGt && total) tb.firstChild.style.width = Math.max(0, (g.deadlineGt - gt) / (total * 1000) * 100) + '%';
     }
-    var ni = $('#needInfo'); if (ni) ni.textContent = g.needed + ' vote' + (g.needed === 1 ? '' : 's') + ' to lock';
-    var gi = $('#guessInfo'); if (gi) gi.textContent = g.guessesLeft === null ? 'Unlimited guesses' : g.guessesLeft + ' guess' + (g.guessesLeft === 1 ? '' : 'es') + ' left';
     var rn = $('#resumeN'); if (rn && S.room.resumeAt) rn.textContent = Math.max(0, Math.ceil((S.room.resumeAt - net.serverNow()) / 1000));
   }
   (function loop() { try { update(); } catch (e) { /* keep going */ } setTimeout(loop, 200); })();
@@ -707,5 +803,5 @@ var CC = (function () {
 @font-face{font-family:'Orbitron';src:url(data:font/woff2;base64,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) format('woff2');font-weight:400 900;font-style:normal;font-display:swap}
 /*@@FONTS_END@@*/
 </style>
-<script src="/collection-fullscreen.js?v=20261114" defer></script></body>
+</body>
 </html>

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 /* CYBER CYPHER Stage 21: actual Chromium UI checks against the deployed game.
-   No game is created or joined; phone tests stop at the avatar picker. */
+   No game is created or joined; current phone tests stop at the join form. */
 const { chromium }=require('playwright');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -33,6 +33,34 @@ async function phoneCase(browser,width){
   assert.equal(response.status(),200);
   await page.locator('#nameIn').waitFor({timeout:12000});
   await page.locator('#nameIn').fill('VISUALQA');
+  if (await page.locator('[data-act="join"]').count()) {
+   // The current build moves avatar selection into the lobby. Keep unattended
+   // production checks read-only and cover that picker in browser-acceptance.
+   const join = await page.waitForFunction(() => {
+    const rect = document.querySelector('[data-act="join"]')?.getBoundingClientRect();
+    return rect?.width > 0 && { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+   }, null, { timeout: 8000 });
+   inside(await join.jsonValue(),width,'Join button @ '+width);
+   const size=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+   assert.ok(size<=2,'Horizontal page overflow: '+width);
+   await page.screenshot({path:path.join(ROOT,'phone-'+width+'-night.png'),fullPage:true,type:'png'});
+   await page.evaluate(()=>document.documentElement.setAttribute('data-theme','day'));
+   await page.screenshot({path:path.join(ROOT,'phone-'+width+'-day.png'),fullPage:true,type:'png'});
+   if(width===375){
+    for(let i=0;i<24;i++){
+     const file='/assets/avatars/agent-'+String(i).padStart(2,'0')+'.webp';
+     const res=await page.request.get(BASE+file,{timeout:12000});
+     assert.equal(res.status(),200,'HTTP failure '+file);
+     assert.match(res.headers()['content-type']||'',/image\/webp/);
+     const blob=await res.body();
+     assert.equal(blob.toString('ascii',0,4),'RIFF');
+     assert.equal(blob.toString('ascii',8,12),'WEBP');
+    }
+    pass('24/24 live WebP avatars accessible');
+   }
+   verify();pass('phone '+width+'px: single-step join fits the viewport');
+   return;
+  }
   await page.locator('[data-act="nameNext"]').click();
   await page.locator('[data-av]').first().waitFor({timeout:12000});
   await page.waitForFunction(()=>document.querySelectorAll('[data-av] svg image').length===24,{timeout:14000});
@@ -95,10 +123,10 @@ async function tvCase(browser,width,height){
    const logo=document.querySelector('.logo');
    return {
     stage:{left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom},
-    image:logo?getComputedStyle(logo).backgroundImage:null
+    image:logo?getComputedStyle(logo).backgroundImage:null, currentLogo:Boolean(document.querySelector('.v3-logo-word'))
    };
   });
-  assert.ok(info.image&&info.image.includes('logo.webp'),'TV premium logo image missing');
+  assert.ok(info.currentLogo || (info.image&&info.image.includes('logo.webp')),'TV premium logo image missing');
   assert.ok(info.stage.left>=-3&&info.stage.right<=width+3&&info.stage.top>=-3&&info.stage.bottom<=height+3,
    'Scaled TV stage off-screen: '+JSON.stringify(info));
   await page.screenshot({path:path.join(ROOT,'tv-'+width+'x'+height+'-title.png'),fullPage:false,type:'png'});

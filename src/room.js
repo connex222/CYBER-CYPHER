@@ -9,6 +9,9 @@ const packs = require('./packs');
 const rooms = new Map();
 const BOT_NAMES = ['Byte', 'Nyx', 'Patch', 'Vex', 'Glitch', 'Kilo', 'Rook', 'Juno', 'Echo', 'Zed'];
 const BOT_CLUES = ['ALPHA', 'BRAVO', 'DELTA', 'GAMMA', 'OMEGA', 'SIGMA', 'KAPPA', 'THETA', 'ZULU', 'NOVA', 'PRISM', 'QUARTZ'];
+const PRACTICE_WORDS = ['WHALE', 'BRIDGE', 'ICEBERG', 'PENCIL', 'DRUM', 'DESERT', 'SHARK', 'ENGINE',
+  'CROWN', 'APPLE', 'TOWER', 'LANTERN', 'ANCHOR', 'BUTTON', 'MIRROR', 'PILLOW', 'CLOUD', 'MOUSE',
+  'VIOLIN', 'CASTLE', 'FOREST', 'COMET', 'GLOVE', 'BOTTLE', 'TRAIN'];
 const TV_ONLY = new Set(['react']);
 
 function newId() { return crypto.randomUUID(); }
@@ -37,7 +40,14 @@ class Room {
   sendTo(sock, t, d) { if (sock && sock.readyState === 1) { try { sock.send(JSON.stringify({ t, d })); } catch (e) { /* closed */ } } }
   sockets() { const o = []; if (this.tv.socket) o.push(this.tv.socket); for (const p of this.players) if (p.socket) o.push(p.socket); for (const s of this.spectators) if (s.socket) o.push(s.socket); return o; }
   broadcast(t, d) { for (const s of this.sockets()) this.sendTo(s, t, d); }
-  event(kind, data) { const m = Object.assign({ kind }, data); if (TV_ONLY.has(kind)) return this.sendTo(this.tv.socket, 'event', m); this.broadcast('event', m); }
+  event(kind, data) {
+    if (process.env.CC_PLAYTEST === '1' && !this.game?.practice &&
+        ['playerJoined', 'clue', 'ping', 'breachStart', 'breachCancel', 'reveal', 'turnEnd', 'paused', 'resumed'].includes(kind)) {
+      console.log('[playtest]', JSON.stringify({ room: this.code, round: this.gameNo, event: kind,
+        roomMs: Date.now() - this.createdAt, activeMs: this.game?.gt ?? 0,
+        team: data.team ?? this.game?.turnTeam, withdrawn: kind === 'ping' ? data.target === null : undefined }));
+    }
+    const m = Object.assign({ kind }, data); if (TV_ONLY.has(kind)) return this.sendTo(this.tv.socket, 'event', m); this.broadcast('event', m); }
   error(sock, code, message) { this.sendTo(sock, 'error', { code, message: message || code }); }
   player(id) { return this.players.find(p => p.id === id) || null; }
   spectator(id) { return this.spectators.find(p => p.id === id) || null; }
@@ -72,10 +82,17 @@ class Room {
 
   // ---------- joining ----------
   attachTv(sock, now) {
+    const previous = this.tv.socket;
+    if (previous && previous !== sock) {
+      previous.cc = null;
+      previous.close(4000, 'replaced');
+    }
     this.tv.socket = sock; this.tv.connected = true; this.tv.goneSince = null; sock.cc = { room: this.code, kind: 'tv' };
     this.lastActivity = now; if (this.paused && this.paused.reason === 'tv') this.beginResume(now); this.dirty = true;
   }
   join(sock, d, now) {
+    const existing = sock.cc?.room === this.code && (this.player(sock.cc.id) || this.spectator(sock.cc.id));
+    if (existing) return this.rejoin(sock, { playerId: existing.id, token: existing.token }, now);
     this.lastActivity = now;
     const asSpec = d.spectator || this.players.length >= LIMITS.MAX_PLAYERS || this.phase === 'GAME';
     const id = newId(), token = newId(), name = d.name.trim().slice(0, 12) || 'Agent';
@@ -166,23 +183,43 @@ class Room {
     return null;
   }
 
-  startGame(now) {
-    const mode = this.effectiveMode();
+  startGame(now, practice = false) {
+    const mode = practice ? 'coop' : this.effectiveMode();
     const rng = makeRng(crypto.randomBytes(8).toString('hex'));
     const startTeam = mode === 'coop' ? 'volt' : rng.pick(TEAMS);
-    this.gameNo += 1;
+    if (!practice) this.gameNo += 1;
     this.game = new Game({
-      rng, deck: this.settings.deck, words: this.pickWords(rng), mode, teams: this.buildTeams(mode), startTeam,
-      timer: this.settings.timer, mole: this.settings.mole, ice: this.settings.ice,
-      emit: (k, d) => this.event(k, d), changed: () => { this.dirty = true; }, ended: r => this.onGameOver(r),
-      isConnected: id => this.connected(id)
+      rng, practice, deck: practice ? 'family' : this.settings.deck, words: practice ? PRACTICE_WORDS : this.pickWords(rng), mode, teams: this.buildTeams(mode), startTeam,
+      timer: this.settings.timer, mole: !practice && this.settings.mole, ice: this.settings.ice,
+      ...this.gameCallbacks()
     });
+    if (practice) {
+      const own = [0, 6, 9, 10, 13, 17, 20, 22, 24];
+      const ice = [1, 3, 4, 7, 11, 14, 15, 18];
+      this.game.cards.forEach((card, i) => {
+        card.owner = i === 12 ? 'zero' : own.includes(i) ? 'volt' : ice.includes(i) ? 'ice' : 'noise';
+      });
+    }
+    if (process.env.CC_PLAYTEST === '1' && !practice) {
+      console.log('[playtest]', JSON.stringify({ room: this.code, round: this.gameNo, event: 'roundStart',
+        roomMs: now - this.createdAt, activeMs: 0, team: startTeam, players: this.players.length }));
+    }
     this.phase = 'GAME'; this.paused = null; this.resumeAt = null; this.lastTick = now; this.lastResult = null;
     for (const p of this.players) if (p.bot) p.botNext = 0;
     this.dirty = true;
   }
 
+  gameCallbacks() {
+    return {
+      emit: (kind, data) => this.event(kind, data),
+      changed: () => { this.dirty = true; },
+      ended: result => this.onGameOver(result),
+      isConnected: id => this.connected(id)
+    };
+  }
+
   onGameOver(r) {
+    if (this.game.practice) { this.dirty = true; return; }
     if (r.mode === 'coop') { if (r.winner === 'volt') this.score.crewWins++; else this.score.crewLosses++; }
     else if (r.winner) this.score[r.winner]++;
     if (!this.settings.lockOperators) { this.opIndex.volt++; this.opIndex.flare++; }
@@ -205,8 +242,15 @@ class Room {
         this.score = { volt: 0, flare: 0, crewWins: 0, crewLosses: 0 }; this.gameNo = 0;
         this.startGame(now); break;
       }
+      case 'practice':
+        if (this.phase !== 'LOBBY') return this.error(sock, 'wrongPhase');
+        if (this.players.filter(p => p.connected).length < 2 || this.players.some(p => !p.connected)) {
+          return this.error(sock, 'cannotStart', 'Practice needs at least two agents and everyone connected.');
+        }
+        this.startGame(now, true);
+        break;
       case 'next':
-        if (!this.game || this.game.phase !== 'OVER') return this.error(sock, 'wrongPhase');
+        if (!this.game || this.game.practice || this.game.phase !== 'OVER') return this.error(sock, 'wrongPhase');
         if (this.lastResult && this.lastResult.matchOver && this.effectiveMode() === 'versus') this.score = { volt: 0, flare: 0, crewWins: this.score.crewWins, crewLosses: this.score.crewLosses };
         { const why = this.canStart(); if (why) return this.error(sock, 'cannotStart', why); }
         this.startGame(now); break;
@@ -267,6 +311,12 @@ class Room {
     }
     if (!v || v.kind !== 'player') return this.error(sock, 'notPlayer');
     const p = this.player(v.id);
+    if (type === 'avatar') {
+      if (this.phase !== 'LOBBY') return this.error(sock, 'wrongPhase');
+      p.avatar = d.index;
+      this.dirty = true;
+      return;
+    }
     if (type === 'team') {
       if (this.phase !== 'LOBBY') return this.error(sock, 'wrongPhase');
       if (d.team) p.team = d.team; if (typeof d.operator === 'boolean') p.wantsOperator = d.operator;
@@ -319,7 +369,7 @@ class Room {
       if (g.phase === 'CLUE' && g.isOperator(p.id, team)) {
         const own = g.cards.filter(c => c.owner === team && !c.revealed).length;
         const words = g.cards.map(c => c.word);
-        const word = g.rng.shuffle(BOT_CLUES).find(w => !checkClue(w, words, g.deck)) || 'NOVA';
+        const word = g.practice ? 'OCEAN' : g.rng.shuffle(BOT_CLUES).find(w => !checkClue(w, words, g.deck)) || 'NOVA';
         g.giveClue(p.id, word, Math.min(2, own));
       } else if (g.phase === 'GUESS' && g.teams[team].runners.includes(p.id) && g.gt >= g.holdUntilGt && !g.breach) {
         const isMole = g.moles[team] === p.id;

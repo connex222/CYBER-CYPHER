@@ -57,16 +57,14 @@ async function main() {
       const toggle = tv.locator('#fullscreenToggle');
       assert.equal(await toggle.isVisible(), true);
       await toggle.click();
-      await tv.waitForFunction(() => !!document.fullscreenElement);
+      await tv.waitForFunction(() => !!document.fullscreenElement && document.querySelector('#fullscreenToggle').getAttribute('aria-pressed') === 'true');
       assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
       assert.match(await toggle.innerText(), /EXIT FULL SCREEN/);
       await toggle.click();
-      await tv.waitForFunction(() => !document.fullscreenElement);
+      await tv.waitForFunction(() => !document.fullscreenElement && document.querySelector('#fullscreenToggle').getAttribute('aria-pressed') === 'false');
       assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
       assert.match(await toggle.innerText(), /^FULL SCREEN$/);
     });
-    // Title intro intercepts initial clicks for 2.5 seconds.
-    await tv.waitForTimeout(2700);
     await check('TV training entry point', async () => {
       await tv.locator('[data-go="tutorial"]').first().click();
       await assert.equal(await tv.locator('.tut .caption').count(), 1);
@@ -183,14 +181,15 @@ async function main() {
       await tv.locator('[data-go="start"]').click();
       await tv.locator('.joinp .code').waitFor({timeout:8000});
       const code=(await tv.locator('.joinp .code').innerText()).trim();
+      assert.equal(await tv.evaluate(() => !!document.fullscreenElement), false, 'Opening a room must not enter fullscreen');
       assert.match(code,/^[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
       await tv.locator('.joinp [data-go="title"]').waitFor({state:'visible'});
       const qrFull = tv.locator('#fullscreenToggle');
       assert.equal(await qrFull.isVisible(), true, 'room/QR lobby has no fullscreen toggle');
       await qrFull.click();
-      await tv.waitForFunction(() => !!document.fullscreenElement);
+      await tv.waitForFunction(() => !!document.fullscreenElement && document.querySelector('#fullscreenToggle').getAttribute('aria-pressed') === 'true');
       await qrFull.click();
-      await tv.waitForFunction(() => !document.fullscreenElement);
+      await tv.waitForFunction(() => !document.fullscreenElement && document.querySelector('#fullscreenToggle').getAttribute('aria-pressed') === 'false');
       await tv.waitForTimeout(850); // capture settled controls, not the first frame of the entrance animation
       assert.equal(await tv.locator('.joinp .qr svg').isVisible(),true);
       await tv.screenshot({path:path.join(out,'review-tv-qr.png')});
@@ -200,16 +199,34 @@ async function main() {
         'Back to Lobby must not destroy the QR room');
       const phones=[];
       try {
-        for(const [name,avatar,width] of [['OperatorQA',2,390],['RunnerQA',7,320]]){
+        for(const [name,width] of [['OperatorQA',390],['RunnerQA',320]]){
           const p=await browser.newPage({viewport:{width,height:844},isMobile:true,deviceScaleFactor:1});
           phones.push(p);
           await p.goto(base+'/play.html?room='+code,{waitUntil:'domcontentloaded'});
           await p.locator('#nameIn').fill(name);
-          await p.locator('[data-act="nameNext"]').click();
-          await p.locator('[data-av="'+avatar+'"]').click();
           await p.locator('[data-act="join"]').click();
           await p.locator('.hdr .t').filter({hasText:'LOBBY'}).waitFor({timeout:12000});
         }
+        assert.equal(await phones[0].evaluate(() => !!document.fullscreenElement), false);
+        await phones[0].locator('[data-act="avatar"]').click();
+        await phones[0].locator('[data-av="23"]').click();
+        await phones[0].waitForFunction(() => document.querySelector('.hdr .av image')?.getAttribute('href')?.includes('agent-23'));
+        await tv.locator('.lobbybar [data-host="practice"]').click();
+        for (const phone of phones) await phone.locator('[data-brief]').click();
+        await phones[0].locator('[data-act="practiceClue"]').click();
+        const practiceNode = phones[1].locator('[data-node="0"]');
+        await practiceNode.waitFor();
+        await phones[1].waitForFunction(() => !document.querySelector('[data-node="0"]').hasAttribute('aria-disabled'));
+        assert.equal(await phones[1].locator('.board.list').count(), 1);
+        await practiceNode.focus();
+        await phones[1].keyboard.press('Enter');
+        await phones[1].waitForFunction(() => document.querySelector('[data-node="0"]').getAttribute('aria-pressed') === 'true');
+        assert.equal(await phones[1].evaluate(() => document.activeElement.dataset.node), '0');
+        await phones[1].keyboard.press('Enter');
+        await phones[1].waitForFunction(() => document.querySelector('#gameAnnouncement').textContent === 'Lock cancelled.');
+        await phones[1].keyboard.press('Enter');
+        await tv.getByText('PRACTICE COMPLETE', { exact: true }).waitFor();
+        await tv.locator('.endbar [data-host="lobby"]').click();
         await tv.waitForFunction(()=>document.querySelector('.lobbybar [data-host="start"]')?.disabled===false);
         await tv.locator('.lobbybar [data-host="start"]').click();
         await tv.waitForFunction(()=>document.querySelectorAll('#scene .grid .card').length===25);

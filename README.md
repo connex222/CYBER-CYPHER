@@ -14,11 +14,25 @@ A 2035 cyberpunk team word-spy party game for a TV and phones, for 2–10 player
 
 1. Install **Node.js 20 or newer** from [nodejs.org](https://nodejs.org) (the "LTS" button).
 2. Open a terminal in this folder. On Windows: click the File Explorer address bar, type `powershell`, press Enter.
-3. Type `npm install` and press Enter. You only need to do this once.
-4. Type `npm start` and press Enter.
-5. Open **http://localhost:3000** in Chrome on the computer connected to your TV. That's the TV screen.
-6. On phones connected to the same Wi-Fi, go to **http://YOUR-COMPUTER-ADDRESS:3000/CODE**. Use the four letters shown on the TV as the code.
-   - To find the address on Windows, type `ipconfig` in PowerShell and look for "IPv4 Address" (for example `192.168.1.23`).
+3. Run `npm install` once.
+4. For local play on this computer, run `npm start` and open `http://localhost:3000`.
+5. For phones on Wi-Fi, find the computer’s private IPv4 address first (`ipconfig` on Windows). Set `ALLOWED_ORIGINS` to that exact address **including** the scheme and port, then start the server. Replace the example IP with yours.
+
+   PowerShell
+
+   ```powershell
+   $env:ALLOWED_ORIGINS = 'http://192.168.1.23:3000'
+   npm start
+   ```
+
+   Bash
+
+   ```sh
+   ALLOWED_ORIGINS=http://192.168.1.23:3000 npm start
+   ```
+
+6. Open that same LAN URL on the computer connected to the TV. The QR uses the address you opened on the TV. Connect phones to the same Wi-Fi, scan the QR, enter a codename and join. Players can change their assigned avatars in the lobby.
+7. Select **Practice** for one guided turn, or **Start** to play a scored game.
 
 To stop the game, press **Ctrl + C** in the terminal.
 
@@ -40,7 +54,17 @@ To add a custom domain on Render without changing code, set `ALLOWED_ORIGINS=htt
 
 The existing live service is **https://cyber-cypher-j2ry.onrender.com**, connected to `connex222/CYBER-CYPHER` branch `main` with automatic deployment, build `npm install`, start `node server.js` and health check `/healthz` (Render Free, Frankfurt). Open it on the TV and scan the lobby QR code on each phone.
 
-Free services can sleep while idle. Open the TV page before a session to wake the service. **Never merge or redeploy during active games**: rooms are held in server memory and are lost on a server restart.
+Free services can sleep while idle. Open the TV page before a session to wake the service.
+
+### Restart recovery
+
+By default rooms are held in memory. To resume after a process restart, set `CC_CHECKPOINT_DIR` to a writable private directory outside `public/`. For hosted play, use a persistent disk on a single server instance. The checkpoint includes private boards and seat credentials. The server writes it about once per second and on graceful shutdown. Recovery retains the room code, boards, seats, scores and clocks. Live rounds wait for the TV and the players needed for the current phase before resuming. Pending votes need to be cast again. Keep the original TV and phone tabs open so they can rejoin using their saved seats. If the room is unavailable, the TV offers a fresh room and phones can scan its new QR.
+
+### Measure pacing in the room
+
+Start with `CC_PLAYTEST=1` to log timing events in the server console. The log records room joins, clue and turn timings, vote withdrawals, locks, reveals and pauses. It excludes player names, words and seat credentials. Use `roomMs` to compare joins to the first clue and `activeMs` to compare in-round events without pause time.
+
+Run one four-player and one six-player game on a physical TV and phones. For each, time the first QR scan to the first clue with a stopwatch, note how long the inactive crew waits, and ask a Runner to withdraw a vote during the lock. Confirm HALO is audible, try a phone refresh and check that the Operator can type while reading the board. Compare the two sessions before changing timers.
 
 ## Controls
 
@@ -53,7 +77,7 @@ Free services can sleep while idle. Open the TV page before a session to wake th
 | TV title and QR lobby | **FULL SCREEN / EXIT FULL SCREEN** button | Toggle immersive display without losing the current room |
 | TV | **F** | Toggle full screen from the keyboard |
 | Phone | ⓘ button | Rules summary |
-| Phone | ⚙ button | Theme, text size, Grid or List board, vibration, pause (host) |
+| Phone | ⚙ button | Theme, text size, Grid or List board, vibration, fullscreen where supported, pause (host) |
 
 ## November 2026 lobby display and automatic audio
 
