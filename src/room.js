@@ -5,6 +5,7 @@ const { Game, checkClue } = require('./game');
 const { makeRng } = require('./rng');
 const views = require('./views');
 const packs = require('./packs');
+const { safeSend } = require('./abuse');
 
 const rooms = new Map();
 const BOT_NAMES = ['Byte', 'Nyx', 'Patch', 'Vex', 'Glitch', 'Kilo', 'Rook', 'Juno', 'Echo', 'Zed'];
@@ -37,9 +38,9 @@ class Room {
   }
 
   // ---------- sending ----------
-  sendTo(sock, t, d) { if (sock && sock.readyState === 1) { try { sock.send(JSON.stringify({ t, d })); } catch (e) { /* closed */ } } }
+  sendTo(sock, t, d) { if (sock && sock.readyState === 1) safeSend(sock, JSON.stringify({ t, d }), LIMITS.MAX_BUFFERED_BYTES); }
   sockets() { const o = []; if (this.tv.socket) o.push(this.tv.socket); for (const p of this.players) if (p.socket) o.push(p.socket); for (const s of this.spectators) if (s.socket) o.push(s.socket); return o; }
-  broadcast(t, d) { for (const s of this.sockets()) this.sendTo(s, t, d); }
+  broadcast(t, d) { const text = JSON.stringify({ t, d }); for (const s of this.sockets()) safeSend(s, text, LIMITS.MAX_BUFFERED_BYTES); }
   event(kind, data) {
     if (process.env.CC_PLAYTEST === '1' && !this.game?.practice &&
         ['playerJoined', 'clue', 'ping', 'breachStart', 'breachCancel', 'reveal', 'turnEnd', 'paused', 'resumed'].includes(kind)) {
@@ -97,7 +98,12 @@ class Room {
     const asSpec = d.spectator || this.players.length >= LIMITS.MAX_PLAYERS || this.phase === 'GAME';
     const id = newId(), token = newId(), name = d.name.trim().slice(0, 12) || 'Agent';
     if (asSpec) {
-      if (this.spectators.length >= LIMITS.MAX_SPECTATORS) return this.error(sock, 'roomFull', 'This room is full.');
+      if (this.spectators.length >= LIMITS.MAX_SPECTATORS) {
+        // Free the seat of a spectator who has already left, so join/leave cycles cannot fill the room for good.
+        const gone = this.spectators.findIndex(x => !x.connected);
+        if (gone < 0) return this.error(sock, 'roomFull', 'This room is full.');
+        this.spectators.splice(gone, 1);
+      }
       this.spectators.push({ id, token, name, avatar: d.avatar, socket: sock, connected: true, lastReact: 0 });
       sock.cc = { room: this.code, kind: 'spectator', id };
       this.sendTo(sock, 'joined', { playerId: id, token, room: this.code, spectator: true });
@@ -261,7 +267,7 @@ class Room {
         if (['family', 'adult'].includes(v.deck)) { s.deck = v.deck; if (v.deck === 'family') this.adultConfirmed = false; }
         if (['auto', 'versus', 'coop'].includes(v.mode)) s.mode = v.mode;
         if (typeof v.mole === 'boolean') s.mole = v.mole;
-        if (TIMERS[v.timer]) s.timer = v.timer;
+        if (typeof v.timer === 'string' && Object.hasOwn(TIMERS, v.timer)) s.timer = v.timer;
         if (v.match === 1 || v.match === 3) s.match = v.match;
         if (typeof v.definitions === 'boolean') s.definitions = v.definitions;
         if (['normal', 'hard'].includes(v.ice)) s.ice = v.ice;
@@ -280,9 +286,12 @@ class Room {
       }
       case 'kick': {
         if (this.phase === 'GAME') return this.error(sock, 'wrongPhase', 'You can\u2019t remove agents mid-game.');
-        const p = this.player(d.target); if (!p || p.id === this.hostId) return this.error(sock, 'badTarget');
+        // The TV may remove anyone, including a host who is spoiling the game; a host cannot remove themselves.
+        const p = this.player(d.target); if (!p || (p.id === this.hostId && !this.isTv(sock))) return this.error(sock, 'badTarget');
         if (p.socket) { this.sendTo(p.socket, 'kicked', {}); p.socket.cc = null; try { p.socket.close(4001, 'kicked'); } catch (e) { /* ignore */ } }
-        this.players = this.players.filter(x => x !== p); break;
+        this.players = this.players.filter(x => x !== p);
+        if (p.id === this.hostId) { const next = this.humans().find(x => x.connected); this.hostId = next ? next.id : null; if (next) this.event('newHost', { id: next.id }); }
+        break;
       }
       case 'fillBots': {
         if (!process.env.BOTS || process.env.BOTS === '0') return this.error(sock, 'botsOff', 'Bots are switched off on this server.');
@@ -393,6 +402,14 @@ class Room {
   }
 }
 
-function createRoom(now) { let c; do { c = code4(); } while (rooms.has(c)); const r = new Room(c, now); rooms.set(c, r); return r; }
+function createRoom(now) {
+  if (rooms.size >= LIMITS.MAX_ROOMS) return null;
+  for (let tries = 0; tries < 50; tries++) {
+    const c = code4();
+    if (rooms.has(c)) continue;
+    const r = new Room(c, now); rooms.set(c, r); return r;
+  }
+  return null;
+}
 
 module.exports = { Room, rooms, createRoom };

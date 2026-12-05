@@ -1,5 +1,20 @@
 # CYBER CYPHER — CHANGELOG
 
+## 5 December 2026 — Security and abuse fixes
+
+- **Crash fix:** a single bad web address (for example `/%E0` or one containing a hidden NUL character) used to crash the whole server and end every live game. These now get a "Bad request" page.
+- **Room limits:** one internet address can have at most 3 games open, and the server holds at most 500. Asking for a new room from a TV that already has one returns the same room.
+- **Connection limit:** at most 20 connections from one internet address. Home-network and local addresses are never limited, so a whole family on one Wi-Fi is fine.
+- **Code guessing:** after 30 wrong room codes in a minute, that address must wait a minute. This stops strangers finding live games by trying codes.
+- **Ghost seats:** a phone that moved to another seat could leave its old seat marked "connected" for good, blocking host handover, pauses and team votes. It is now released properly.
+- **Spectators:** seats left by spectators who have gone are reused, so join/leave cycles cannot fill a room.
+- **Host control:** the TV can now remove a host who is spoiling the game; host passes to the next connected agent.
+- **Settings:** an invalid timer value can no longer break the TV screen.
+- **Slow clients:** a phone that stops reading messages is dropped instead of using more and more server memory. Room messages are encoded once per broadcast, which reduces server load.
+- `ws` updated from 8.22.1 to 8.23.1 (security advisory). CI pinned to Ubuntu 24.04. 11 new tests in `test/abuse-limits-20261205.test.js`.
+- Game rules, word decks, secrecy rules and the message protocol are unchanged.
+
+---
 ## 12 November 2026 — Expansion packs
 
 - New `packs/` folder: each `.json` file is a word pack that appears in the host's lobby under **Expansion packs**. See `packs/README.md`.
