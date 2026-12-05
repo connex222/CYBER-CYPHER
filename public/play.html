@@ -539,7 +539,7 @@ var CC = (function () {
         (s.deck === 'adult' ? '<div><div class="muted" style="font-size:14px">Definitions for unusual words</div>' + seg('definitions', [[true, 'Show'], [false, 'Hide']], s.definitions) + '</div>' : '') +
         '<div><div class="muted" style="font-size:14px">Operators</div>' + seg('lockOperators', [[false, 'Rotate each game'], [true, 'Keep volunteers']], s.lockOperators) + '</div>' +
         '<div class="grid2">' + (coop ? '' : '<button class="btn" data-host="shuffleTeams">SHUFFLE CREWS</button>') + '<button class="btn" data-host="fillBots">ADD BOT</button></div>' +
-        '<button class="btn" data-host="practice">PRACTICE ONE TURN</button><button class="btn primary tall" data-host="start">START GAME</button></div>';
+        '<button class="btn" data-host="practice">TRY A SAMPLE CLUE</button><button class="btn primary tall" data-host="start">START GAME</button></div>';
     } else h += '<div class="card center muted">Waiting for the host to start\u2026</div>';
     return h + '</main>';
   }
@@ -587,7 +587,7 @@ var CC = (function () {
           '<label for="clueIn"><b>Send a clue</b></label><input class="input" id="clueIn" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ONE WORD" value="' + esc(S.clue.word) + '">' +
           '<div class="numpick">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) { return '<button data-num="' + n + '" class="' + (S.clue.number === n ? 'on' : '') + '">' + n + '</button>'; }).join('') + '</div>' +
           '<div class="err" id="clueErr">' + esc(S.clue.err) + '</div><button class="btn primary tall" data-act="sendClue">TRANSMIT</button>' +
-          '<p class="muted">Use one word. The number is how many crew words it links to.</p><details' + (S.clue.number === 0 || S.clue.number === 'inf' ? ' open' : '') + '><summary>Advanced clue numbers</summary><p>0 and ∞ allow unlimited guesses.</p><div class="numpick"><button data-num="0">0</button><button data-num="inf">∞</button></div></details>') + '</div>';
+          '<p class="muted">Use one word. The number is how many crew words it links to.</p><details><summary>Clue rules and disputes</summary><p>The game rejects board words, variants and clues that contain a board word. If an accepted clue feels unfair, ask the host to pause and agree the table rule together before voting.</p></details><details' + (S.clue.number === 0 || S.clue.number === 'inf' ? ' open' : '') + '><summary>Advanced clue numbers</summary><p>0 and ∞ allow unlimited guesses.</p><div class="numpick"><button data-num="0">0</button><button data-num="inf">∞</button></div></details>') + '</div>';
       } else if (mine) h += '<div class="card center"><b>Your Runners are guessing.</b><p class="sub">Stay quiet! Pulsing nodes are where they\u2019re leaning.</p></div>';
       else h += reactBar();
       h += (mine && g.phase === 'CLUE' ? '' : clueBox(g)) + '<div class="board' + (settings.view === 'list' ? ' list' : '') + '">' + g.cards.map(function (c, i) { return nodeHtml(c, i, { key: s.key, disabled: true }); }).join('') + '</div>' + legend() + '<button class="btn" data-act="boardLayout">VIEW AS ' + (settings.view === 'list' ? 'GRID' : 'LIST') + '</button><p class="risk-hint">PRIVATE OPERATOR KEY · Keep this screen hidden from the other crew. Zero Day ends the game.</p>';
@@ -609,7 +609,7 @@ var CC = (function () {
       h += '</div></div><div class="board' + (settings.view === 'list' ? ' list' : '') + '">' + g.cards.map(function (c, i) {
         return nodeHtml(c, i, { mine: mPing, mates: canPing ? mates : null, breach: g.breach ? g.breach.target : null, disabled: !canPing });
       }).join('') + '</div>';
-      if (canPing) h += '<p class="muted center" style="margin:0;font-size:14px">A majority locks the vote. Tap again to withdraw. Long-press for a definition when available.</p>';
+      if (canPing) h += '<p class="muted center" style="margin:0;font-size:14px">Only a runner majority locks a word or ends the turn. A tie leaves voting open until the crew agrees or the clock runs out. Tap again to withdraw.</p>';
       else if (mine && g.phase === 'CLUE') h += '<div class="card center muted">Wait for your Operator’s clue…</div>';
       else h += reactBar();
     }

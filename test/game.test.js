@@ -117,3 +117,19 @@ test('full bot games finish for both modes and both decks', () => {
     assert.ok(r.lastResult && r.lastResult.winner);
   }
 });
+
+test('split runner votes do not reveal a node and a full Standard turn can leave the other crew waiting four minutes', () => {
+  const game = mkGame({timer: 'standard'});
+  game.update(119_950);
+  assert.equal(game.turnTeam, 'volt');
+  assert.equal(game.giveClue('v0', 'ZZTOP', 2), null);
+  assert.equal(game.ping('v1', 0), null);
+  assert.equal(game.ping('v2', 1), null);
+  assert.equal(game.breach, null);
+  game.update(119_950);
+  assert.equal(game.turnTeam, 'volt');
+  assert.equal(game.cards.some(card => card.revealed), false);
+  game.update(50);
+  assert.equal(game.turnTeam, 'flare');
+  assert.equal(game.gt, 239_950);
+});
